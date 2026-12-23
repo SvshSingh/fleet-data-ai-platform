@@ -1,0 +1,41 @@
+{
+  "model": "BigQuery ML LOGISTIC_REG",
+  "data": "simulated",
+  "train_seconds": 28.319,
+  "threshold": 0.091,
+  "test": {
+    "precision": 0.554,
+    "recall": 0.525,
+    "f1": 0.539,
+    "tp": 214,
+    "fp": 172,
+    "fn": 194,
+    "snapshots": 12552
+  },
+  "test_faults": {
+    "faults": 68,
+    "warned": 52,
+    "share_warned": 0.765
+  },
+  "test_base_rate": 0.033,
+  "baseline_temp_rule": {
+    "threshold": 57.367,
+    "test": {
+      "precision": 0.574,
+      "recall": 0.429,
+      "f1": 0.491,
+      "tp": 175,
+      "fp": 130,
+      "fn": 233,
+      "snapshots": 12552
+    },
+    "test_faults": {
+      "faults": 68,
+      "warned": 49,
+      "share_warned": 0.721
+    },
+    "test_base_rate": 0.033
+  },
+  "run_on": "2026-12-23",
+  "where": "BigQuery"
+}

@@ -1,0 +1,31 @@
+{
+  "rows": 1267200,
+  "one_robot_one_day": {
+    "before": {
+      "bytes_processed": 35481600,
+      "bytes_billed": 35651584,
+      "median_ms": 157
+    },
+    "after": {
+      "bytes_processed": 403200,
+      "bytes_billed": 10485760,
+      "median_ms": 153
+    },
+    "scan_reduction_pct": 98.9
+  },
+  "fleet_last_7_days": {
+    "before": {
+      "bytes_processed": 25344000,
+      "bytes_billed": 26214400,
+      "median_ms": 163
+    },
+    "after": {
+      "bytes_processed": 3225600,
+      "bytes_billed": 10485760,
+      "median_ms": 156
+    },
+    "scan_reduction_pct": 87.3
+  },
+  "run_on": "2026-12-23",
+  "where": "BigQuery"
+}
