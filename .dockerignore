@@ -1,0 +1,6 @@
+.git
+.github
+results
+tests
+*.duckdb
+.venv

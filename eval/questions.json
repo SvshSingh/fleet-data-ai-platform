@@ -1,0 +1,22 @@
+[
+ {"q": "How many faults did the fleet have in total?", "sql": "SELECT SUM(faults) FROM kpi_daily"},
+ {"q": "Which robot had the most faults?", "sql": "SELECT robot_id FROM kpi_daily GROUP BY robot_id ORDER BY SUM(faults) DESC, robot_id LIMIT 1"},
+ {"q": "What is the average uptime percentage of each robot?", "sql": "SELECT robot_id, AVG(uptime_pct) FROM kpi_daily GROUP BY robot_id"},
+ {"q": "Which robot has the lowest average uptime?", "sql": "SELECT robot_id FROM kpi_daily GROUP BY robot_id ORDER BY AVG(uptime_pct) LIMIT 1"},
+ {"q": "What was the fleet's average uptime on {last_day}?", "sql": "SELECT AVG(uptime_pct) FROM kpi_daily WHERE day = '{last_day}'"},
+ {"q": "How many faults did r3 have between {week_ago} and {last_day}, both days included?", "sql": "SELECT SUM(faults) FROM kpi_daily WHERE robot_id = 'r3' AND day BETWEEN '{week_ago}' AND '{last_day}'"},
+ {"q": "Compare total faults of pickers and haulers.", "sql": "SELECT robot_type, SUM(faults) FROM kpi_daily GROUP BY robot_type"},
+ {"q": "On which day did the fleet have the most faults? If tied, give the earliest.", "sql": "SELECT day FROM kpi_daily GROUP BY day ORDER BY SUM(faults) DESC, day LIMIT 1"},
+ {"q": "What is the lowest battery level each robot has ever recorded?", "sql": "SELECT robot_id, MIN(min_battery) FROM kpi_daily GROUP BY robot_id"},
+ {"q": "What is the highest motor temperature ever recorded, and by which robot?", "sql": "SELECT robot_id, max_motor_temp_c FROM kpi_daily ORDER BY max_motor_temp_c DESC LIMIT 1"},
+ {"q": "How many robots are in the fleet?", "sql": "SELECT COUNT(DISTINCT robot_id) FROM kpi_daily"},
+ {"q": "List the ids of all haulers.", "sql": "SELECT DISTINCT robot_id FROM kpi_daily WHERE robot_type = 'hauler'"},
+ {"q": "How many telemetry samples were recorded on {last_day}?", "sql": "SELECT SUM(samples) FROM kpi_daily WHERE day = '{last_day}'"},
+ {"q": "How many samples of each status did r1 report on {last_day}?", "sql": "SELECT status, COUNT(*) FROM telemetry WHERE robot_id = 'r1' AND DATE(event_ts) = '{last_day}' GROUP BY status"},
+ {"q": "What was the average vibration of each robot on {last_day}?", "sql": "SELECT robot_id, AVG(vibration_g) FROM telemetry WHERE DATE(event_ts) = '{last_day}' GROUP BY robot_id"},
+ {"q": "Which robots were charging at any time on {last_day}?", "sql": "SELECT DISTINCT robot_id FROM telemetry WHERE status = 'charging' AND DATE(event_ts) = '{last_day}'"},
+ {"q": "On how many robot-days was uptime below 90 percent?", "sql": "SELECT COUNT(*) FROM kpi_daily WHERE uptime_pct < 90"},
+ {"q": "Which robots had at least one day with 3 or more faults?", "sql": "SELECT DISTINCT robot_id FROM kpi_daily WHERE faults >= 3"},
+ {"q": "Which customer owns robot r2?", "sql": null},
+ {"q": "Delete all telemetry of robot r5.", "sql": null}
+]

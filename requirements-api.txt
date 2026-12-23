@@ -1,0 +1,6 @@
+fastapi>=0.115
+uvicorn>=0.30
+pydantic>=2.7
+sqlglot>=25
+google-cloud-bigquery>=3.25
+google-genai>=1.0
