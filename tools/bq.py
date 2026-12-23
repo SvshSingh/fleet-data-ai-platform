@@ -1,6 +1,6 @@
 """BigQuery side of the platform: tables, history, KPIs, model, measurements.
 
-    python -m tools.bq <setup|load|kpis|train|benchmark|stream-stats> --project P
+    python -m tools.bq <setup|load|kpis|train|predict|benchmark|stream-stats|sandbox> --project P
 
 Runs in Cloud Shell as it is. Results go to results/*.json, which is where every number
 in the README and on a resume must come from.
@@ -16,8 +16,10 @@ import tempfile
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+from fleet.schema import TELEMETRY_FIELDS
 from fleet.warehouse import BigQueryWarehouse, load_sql
 from ml.evaluate import FEATURES, LABEL, cutoffs, report, split_of
+from ml.predict import fault_risk
 
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 RESULTS = Path("results")
@@ -45,34 +47,40 @@ def setup(wh: BigQueryWarehouse, args) -> None:
 
 
 def load(wh: BigQueryWarehouse, args) -> None:
-    """Replace the history with `--days` of simulated telemetry (a load job, so free)."""
+    """Replace the history with `--days` of simulated telemetry.
+
+    Load jobs and CREATE TABLE AS only, no INSERT or DELETE: the free BigQuery sandbox
+    does not allow those, and this way both kinds of project run the same code.
+    """
+    bq = wh._bq
+    types = {"event_ts": "TIMESTAMP", "x": "FLOAT64", "y": "FLOAT64", "battery": "FLOAT64",
+             "motor_temp_c": "FLOAT64", "vibration_g": "FLOAT64"}
     with tempfile.TemporaryDirectory() as tmp:
         path = f"{tmp}/history.jsonl"
         subprocess.run([sys.executable, "-m", "fleet.simulator", "history",
                         "--days", str(args.days), "--out", path], check=True)
-        run(wh, "TRUNCATE TABLE telemetry; TRUNCATE TABLE robot_minute")
         with open(path, "rb") as fh:
             job = wh.client.load_table_from_file(
                 fh, f"{wh.dataset}.telemetry",
-                job_config=wh._bq.LoadJobConfig(
-                    source_format="NEWLINE_DELIMITED_JSON", write_disposition="WRITE_APPEND",
-                    # Columns the file lacks (processed_at) stay NULL, which marks backfill.
-                    schema=[f for f in wh.client.get_table(f"{wh.dataset}.telemetry").schema
-                            if f.name != "processed_at"]))
+                job_config=bq.LoadJobConfig(
+                    source_format="NEWLINE_DELIMITED_JSON", write_disposition="WRITE_TRUNCATE",
+                    # The file has no processed_at; it stays NULL, which marks backfill.
+                    schema=[bq.SchemaField(f, types.get(f, "STRING")) for f in TELEMETRY_FIELDS]
+                    + [bq.SchemaField("processed_at", "TIMESTAMP")],
+                    time_partitioning=bq.TimePartitioning(field="event_ts"),
+                    clustering_fields=["robot_id"]))
             job.result()
     print(f"loaded {job.output_rows} events")
-    run(wh, "INSERT INTO robot_minute (robot_id, minute, samples, error_samples, active_samples, "
-            "avg_battery, "
-            "min_battery, avg_motor_temp_c, avg_vibration_g, emitted_at) "
-            f"SELECT *, CURRENT_TIMESTAMP() FROM ({load_sql('robot_minute')})")
+    run(wh, "CREATE OR REPLACE TABLE robot_minute PARTITION BY DATE(minute) CLUSTER BY robot_id "
+            f"AS SELECT *, CURRENT_TIMESTAMP() AS emitted_at FROM ({load_sql('robot_minute')})")
     kpis(wh, args)
 
 
 def kpis(wh: BigQueryWarehouse, args) -> None:
     """Rebuild every day of kpi_daily. The nightly job does one day (infra/deploy.sh)."""
     span = wh.query("SELECT MIN(DATE(event_ts)) AS a, MAX(DATE(event_ts)) AS b FROM telemetry")[0]
-    run(wh, f"TRUNCATE TABLE kpi_daily; INSERT INTO kpi_daily {load_sql('kpi_daily')}",
-        {"first_day": span["a"], "last_day": span["b"]})
+    run(wh, "CREATE OR REPLACE TABLE kpi_daily PARTITION BY day CLUSTER BY robot_id AS "
+            + load_sql("kpi_daily"), {"first_day": span["a"], "last_day": span["b"]})
     print(f"kpi_daily rebuilt for {span['a']} to {span['b']}")
 
 
@@ -117,9 +125,14 @@ def train(wh: BigQueryWarehouse, args) -> None:
         r["split"] = split_of(r["minute"], cuts)
     metrics = {"model": "BigQuery ML LOGISTIC_REG", "data": "simulated",
                "train_seconds": (job.ended - job.started).total_seconds(), **report(rows)}
-    run(wh, "INSERT INTO model_registry (trained_at, threshold, metrics) "
-            "VALUES (CURRENT_TIMESTAMP(), @threshold, @metrics)",
-        {"threshold": metrics["threshold"], "metrics": json.dumps(metrics)})
+    wh.client.load_table_from_json(
+        [{"trained_at": datetime.now(UTC).isoformat(), "threshold": metrics["threshold"],
+          "metrics": json.dumps(metrics)}],
+        f"{wh.dataset}.model_registry", job_config=wh._bq.LoadJobConfig(
+            write_disposition="WRITE_APPEND", schema=[
+                wh._bq.SchemaField("trained_at", "TIMESTAMP"),
+                wh._bq.SchemaField("threshold", "FLOAT64"),
+                wh._bq.SchemaField("metrics", "STRING")])).result()
     save("ml_bigquery", metrics)
 
 
@@ -156,6 +169,24 @@ def benchmark(wh: BigQueryWarehouse, args) -> None:
     save("benchmark", {"rows": wh.client.get_table(f"{wh.dataset}.telemetry").num_rows, **out})
 
 
+def predict(wh: BigQueryWarehouse, args) -> None:
+    """What GET /fault-risk returns, straight from BigQuery ML."""
+    for row in fault_risk(wh):
+        print(row)
+
+
+def sandbox(wh: BigQueryWarehouse, args) -> None:
+    """Everything that works without a billing account, in one go."""
+    # Sandbox partitions expire at 60 days old; stay clear of the edge.
+    args.days = min(args.days, 55)
+    dataset = wh._bq.Dataset(wh.dataset)
+    dataset.location = args.location
+    wh.client.create_dataset(dataset, exists_ok=True)
+    for step in (load, train, predict, benchmark):
+        print(f"--- {step.__name__}", flush=True)
+        step(wh, args)
+
+
 def stream_stats(wh: BigQueryWarehouse, args) -> None:
     """Latency, throughput and correctness of the last hour of streaming."""
     recent = "event_ts >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 1 HOUR)"
@@ -178,7 +209,8 @@ def stream_stats(wh: BigQueryWarehouse, args) -> None:
 
 
 COMMANDS = {"setup": setup, "load": load, "kpis": kpis, "train": train,
-            "benchmark": benchmark, "stream-stats": stream_stats}
+            "benchmark": benchmark, "predict": predict, "sandbox": sandbox,
+            "stream-stats": stream_stats}
 
 
 def main() -> None:
