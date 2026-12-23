@@ -103,28 +103,27 @@ def nightly_sql(dataset: str) -> str:
 
 
 def train(wh: BigQueryWarehouse, args) -> None:
-    features = load_sql("fault_features")
-    span = wh.query(f"SELECT MIN(minute) AS a, MAX(minute) AS b FROM ({features}) "
-                    "WHERE label_complete", {"since": EPOCH})[0]
+    # A table first, because CREATE MODEL rejects the QUALIFY clause in the feature query.
+    run(wh, "CREATE OR REPLACE TABLE fault_training AS SELECT * FROM "
+            f"({load_sql('fault_features')}) WHERE label_complete", {"since": EPOCH})
+    span = wh.query("SELECT MIN(minute) AS a, MAX(minute) AS b FROM fault_training")[0]
     cuts = cutoffs(span["a"], span["b"])
-    columns = ", ".join(FEATURES)
     job = run(wh, _literal(f"""
         CREATE OR REPLACE MODEL fault_model
         OPTIONS (model_type = 'LOGISTIC_REG', input_label_cols = ['{LABEL}'],
                  data_split_method = 'NO_SPLIT') AS
-        SELECT {columns}, {LABEL} FROM ({features})
-        WHERE label_complete AND minute < TIMESTAMP_SUB(@train_end, INTERVAL 3 HOUR)""",
-                           since=EPOCH, train_end=cuts[0]))
+        SELECT {", ".join(FEATURES)}, {LABEL} FROM fault_training
+        WHERE minute < TIMESTAMP_SUB(@train_end, INTERVAL 3 HOUR)""", train_end=cuts[0]))
     rows = wh.query(f"""
-        SELECT robot_id, minute, {LABEL},
+        SELECT robot_id, minute, temp_15m, {LABEL},
           (SELECT prob FROM UNNEST(predicted_{LABEL}_probs) WHERE label = 1) AS p
         FROM ML.PREDICT(MODEL fault_model,
-          (SELECT * FROM ({features}) WHERE label_complete AND minute >= @train_end))""",
-                    {"since": EPOCH, "train_end": cuts[0]})
+          (SELECT * FROM fault_training WHERE minute >= @train_end))""", {"train_end": cuts[0]})
     for r in rows:
         r["split"] = split_of(r["minute"], cuts)
     metrics = {"model": "BigQuery ML LOGISTIC_REG", "data": "simulated",
-               "train_seconds": (job.ended - job.started).total_seconds(), **report(rows)}
+               "train_seconds": (job.ended - job.started).total_seconds(), **report(rows),
+               "baseline_temp_rule": report(rows, score="temp_15m")}
     wh.client.load_table_from_json(
         [{"trained_at": datetime.now(UTC).isoformat(), "threshold": metrics["threshold"],
           "metrics": json.dumps(metrics)}],
